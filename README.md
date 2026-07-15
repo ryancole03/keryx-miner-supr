@@ -2,6 +2,50 @@
 
 Suprnova fork of the [keryx-labs/keryx-miner](https://github.com/keryx-labs/keryx-miner) GPU miner.
 
+## Fix in this fork: abandoned PoM tree locks
+
+### The problem
+
+Supr uses `pom-tree.lock` to make sure only one process builds the shared
+Proof-of-Model possession tree. The process that wins the lock writes its PID
+into the file and removes it when the build finishes.
+
+If that process crashes or is stopped before cleanup, the lock file remains.
+The old stale-lock check only looked at the file's age, so a restarted miner
+could wait up to 90 minutes before recovering. This looked like the
+`--very-high` Llama-3.3-70B tier could not start, even though the model and GPUs
+were working correctly.
+
+The bug is not specific to Llama or the `very-high` tier. It can affect any
+tier when its first possession-tree build is interrupted.
+
+### The change
+
+On Linux, the miner now reads the PID already stored in `pom-tree.lock` and
+checks for `/proc/<pid>`. If that process no longer exists, the lock is treated
+as stale immediately and the miner can rebuild the tree.
+
+The existing 90-minute age check is still used when the PID cannot be read and
+on non-Linux systems. No cache format, model-selection, PoM proof, hashing, or
+CUDA behavior was changed.
+
+A Linux-only regression test covers the dead-PID case. The complete source
+change is limited to `src/pom.rs` and adds no dependency.
+
+### Result and verification
+
+After applying the fix, an 8x RTX 5090 host started the `very-high` tier and
+mined at roughly 530 MH/s total, about 65-66 MH/s per GPU.
+
+`cargo test --lib` passes locally with 7 tests passed, 3 ignored, and no
+failures. The new regression test is Linux-only and should also be run by Linux
+CI before merging.
+
+The exact reason the original tree-builder process stopped was not established.
+This patch fixes the confirmed recovery bug that it exposed. A separate NVIDIA
+driver mismatch on the test host was resolved operationally and is not part of
+this source change.
+
 ## What's different from upstream
 
 | Area | Upstream | `-supr` |
